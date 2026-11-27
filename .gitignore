@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+*.egg
+.venv/
+venv/
+env/
+build/
+dist/
+.eggs/
+
+# Test / coverage
+.coverage
+.coverage.*
+coverage/
+htmlcov/
+.pytest_cache/
+.tox/
+.ruff_cache/
+.mypy_cache/
+
+# Word temporary/lock files
+~$*.docx
+~$*.doc
+
+# Environment
+.env
+.env.*
+
+# macOS
+.DS_Store
+
+# Editor
+.vscode/
+.idea/
+
+# Rust / maturin
+target/
+*.so
+*.pyd

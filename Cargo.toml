@@ -1,0 +1,38 @@
+[package]
+name = "docx_substitute"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Token substitution and if/elif/else conditional sections for .docx templates"
+readme = "README.md"
+license = "MIT"
+repository = "https://github.com/icekittycat/docx-substitute"
+keywords = ["docx", "word", "template", "mail-merge"]
+categories = ["template-engine", "text-processing"]
+
+[lib]
+name = "docx_substitute"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+pyo3 = { version = "0.30.1", features = ["abi3-py310"], optional = true }
+quick-xml = "0.42.0"
+regex = "1.13.2"
+thiserror = "2.0.21"
+wasm-bindgen = { version = "0.2.130", optional = true }
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+
+[features]
+# Python bindings (built with maturin; see pyproject.toml).
+python = ["dep:pyo3"]
+extension-module = ["python", "pyo3/extension-module"]
+# JavaScript bindings for `wasm32-unknown-unknown` (used by the Pyodide demo shim).
+wasm = ["dep:wasm-bindgen"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }

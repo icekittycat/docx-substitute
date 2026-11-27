@@ -1,0 +1,136 @@
+name: Release
+
+# release-plz opens a release PR from conventional commits. Merging it tags, publishes to crates.io and
+# creates the GitHub release; the jobs below then build the wheels and attach them to that release.
+on:
+  push:
+    branches: [main]
+
+jobs:
+  release-plz-release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      created: ${{ steps.release.outputs.releases_created }}
+      tag: ${{ fromJSON(steps.release.outputs.releases)[0].tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: release
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+
+  release-plz-pr:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: release-plz-pr
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: release-plz/action@v0.5
+        with:
+          command: release-pr
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  wheels:
+    needs: release-plz-release
+    if: needs.release-plz-release.outputs.created == 'true'
+    name: wheels (${{ matrix.os }} ${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64, manylinux: "2014" }
+          - { os: ubuntu-latest, target: aarch64, manylinux: "2014" }
+          - { os: macos-latest, target: x86_64 }
+          - { os: macos-latest, target: aarch64 }
+          - { os: windows-latest, target: x64 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-plz-release.outputs.tag }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+          args: --release --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.os }}-${{ matrix.target }}
+          path: dist
+
+  sdist:
+    needs: release-plz-release
+    if: needs.release-plz-release.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-plz-release.outputs.tag }}
+      - uses: PyO3/maturin-action@v1
+        with:
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist
+
+  # WebAssembly build plus the Python shim that stands in for the native wheel under Pyodide.
+  pyodide:
+    needs: release-plz-release
+    if: needs.release-plz-release.outputs.created == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release-plz-release.outputs.tag }}
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli matching Cargo.lock
+        run: |
+          version="$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/[^0-9.]/, ""); print; exit}' Cargo.lock)"
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - run: cargo build --release --lib --features wasm --target wasm32-unknown-unknown
+      - name: Bundle
+        env:
+          TAG: ${{ needs.release-plz-release.outputs.tag }}
+        run: |
+          wasm-bindgen --target web --no-typescript --out-dir bundle --out-name docx_substitute \
+            target/wasm32-unknown-unknown/release/docx_substitute.wasm
+          cp -r pyodide/docx_substitute bundle/
+          mkdir dist
+          (cd bundle && zip -r "../dist/docx_substitute-pyodide-${TAG#v}.zip" .)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pyodide
+          path: dist
+
+  upload:
+    needs: [release-plz-release, wheels, sdist, pyodide]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.release-plz-release.outputs.tag }}
+        run: gh release upload "$TAG" dist/* --repo "$GITHUB_REPOSITORY"
