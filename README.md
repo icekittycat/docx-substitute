@@ -59,27 +59,39 @@ expanded into `<w:br/>` line breaks.
 
 ## Conditional sections
 
-`{{ if [ key ]; then }} ... {{ fi }}` paragraph pairs mark a conditional section
-using bash `test`-style syntax. The enclosed content (or the enclosing table rows,
-if the markers are each the sole content of their row) is kept, with the markers
-stripped, when `variables[key]` is truthy, and removed entirely otherwise.
+`{% if cond %} ... {% endif %}` marks a conditional section. Each directive must be the only content
+of its paragraph (or of its table row, in which case the whole row is the marker). The content in
+between is kept, with the directives stripped, when `cond` holds, and removed otherwise.
 
 ```
-{{ if [ order.items == 2 ]; then }}
-... content shown only for two items ...
-{{ fi }}
+{% if order.items == 2 and shipping == "express" %}
+... shown for two-item express orders ...
+{% elif order.items > 2 %}
+... shown for larger orders ...
+{% else %}
+... shown otherwise ...
+{% endif %}
 ```
 
-`{{ if [ key OP value ]; then }}` compares the stringified variable against
-`value` using `==`/`!=`, or numerically using `-eq`/`-ne`/`-gt`/`-ge`/`-lt`/`-le`
-(e.g. `{{ if [ order.items -ge 2 ]; then }}`).
+Any number of `{% elif %}` branches and an optional trailing `{% else %}` may follow; the first branch
+whose condition holds is kept. Blocks can be nested.
 
-Multiple `[ ... ]` tests may be combined in one marker with `&&` or `||` (not
-both), e.g. `{{ if [ a -eq 2 ] && [ b == express ]; then }}`.
+A condition is a small Jinja-like expression over the same flat dotted keys used by `{{key}}`:
 
-Any number of `{{ elif [ ... ]; then }}` branches and an optional trailing
-`{{ else }}` branch may follow; the first branch whose condition holds is kept,
-falling back to `{{ else }}` if none do.
+| Form | Meaning |
+|------|---------|
+| `key` | the value is truthy (a missing key is falsy) |
+| `key == 2`, `key != 2` | numeric comparison against a number literal |
+| `key == "express"`, `key != "express"` | text comparison against a quoted string (`'...'` also works) |
+| `<`, `<=`, `>`, `>=` | numeric ordering; false if either side isn't a number |
+| `and`, `or`, `not`, `( )` | combine conditions; `and` binds tighter than `or` |
+| `true`, `false` | boolean literals |
+
+A missing key is undefined: `==` with it is false and `!=` with it is true. Curly quotes from Word's
+autocorrect are accepted around strings. If an expression doesn't parse, its directive is left in the
+document unchanged so the mistake is visible.
+
+Inline conditions inside a paragraph are not supported yet.
 
 ## Development
 

@@ -12,6 +12,7 @@
 
 mod dom;
 mod error;
+mod expr;
 #[cfg(feature = "python")]
 mod python;
 mod substitute;

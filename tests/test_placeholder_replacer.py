@@ -117,82 +117,82 @@ class TestSubstitute:
 
 class TestConditionalBlocks:
     def test_truthy_condition_keeps_content_and_strips_markers(self):
-        doc = _doc("{{ if [ enabled ]; then }}", "Section body {{name}}", "{{ fi }}")
+        doc = _doc("{% if enabled %}", "Section body {{name}}", "{% endif %}")
         result = substitute(doc, {"enabled": True, "name": "World"})
         assert _texts(result) == ["Section body World"]
 
     def test_falsy_condition_removes_whole_block(self):
-        doc = _doc("Before", "{{ if [ enabled ]; then }}", "Section body", "{{ fi }}", "After")
+        doc = _doc("Before", "{% if enabled %}", "Section body", "{% endif %}", "After")
         result = substitute(doc, {"enabled": False})
         assert _texts(result) == ["Before", "After"]
 
     def test_missing_condition_key_is_falsy(self):
-        doc = _doc("{{ if [ missing ]; then }}", "Section body", "{{ fi }}")
+        doc = _doc("{% if missing %}", "Section body", "{% endif %}")
         result = substitute(doc, {})
         assert _texts(result) == []
 
     def test_equality_condition_true(self):
-        doc = _doc("{{ if [ order.items == 2 ]; then }}", "Two-item content", "{{ fi }}")
+        doc = _doc("{% if order.items == 2 %}", "Two-item content", "{% endif %}")
         result = substitute(doc, {"order.items": 2})
         assert _texts(result) == ["Two-item content"]
 
     def test_equality_condition_false(self):
-        doc = _doc("{{ if [ order.items == 2 ]; then }}", "Two-item content", "{{ fi }}")
+        doc = _doc("{% if order.items == 2 %}", "Two-item content", "{% endif %}")
         result = substitute(doc, {"order.items": 1})
         assert _texts(result) == []
 
     def test_not_equal_condition(self):
-        doc = _doc("{{ if [ order.items != 2 ]; then }}", "Not two", "{{ fi }}")
+        doc = _doc("{% if order.items != 2 %}", "Not two", "{% endif %}")
         result = substitute(doc, {"order.items": 1})
         assert _texts(result) == ["Not two"]
 
     def test_ge_condition_true(self):
-        doc = _doc("{{ if [ score -ge 90 ]; then }}", "Grade: A", "{{ fi }}")
+        doc = _doc("{% if score &gt;= 90 %}", "Grade: A", "{% endif %}")
         result = substitute(doc, {"score": 95})
         assert _texts(result) == ["Grade: A"]
 
     def test_ge_condition_false(self):
-        doc = _doc("{{ if [ score -ge 90 ]; then }}", "Grade: A", "{{ fi }}")
+        doc = _doc("{% if score &gt;= 90 %}", "Grade: A", "{% endif %}")
         result = substitute(doc, {"score": 85})
         assert _texts(result) == []
 
     def test_eq_condition(self):
-        doc = _doc("{{ if [ items -eq 2 ]; then }}", "Two", "{{ fi }}")
+        doc = _doc("{% if items == 2 %}", "Two", "{% endif %}")
         assert _texts(substitute(doc, {"items": 2})) == ["Two"]
         assert _texts(substitute(doc, {"items": 1})) == []
 
     def test_ne_condition(self):
-        doc = _doc("{{ if [ items -ne 2 ]; then }}", "Not two", "{{ fi }}")
+        doc = _doc("{% if items != 2 %}", "Not two", "{% endif %}")
         assert _texts(substitute(doc, {"items": 1})) == ["Not two"]
         assert _texts(substitute(doc, {"items": 2})) == []
 
     def test_gt_condition(self):
-        doc = _doc("{{ if [ score -gt 90 ]; then }}", "Above 90", "{{ fi }}")
+        doc = _doc("{% if score &gt; 90 %}", "Above 90", "{% endif %}")
         assert _texts(substitute(doc, {"score": 91})) == ["Above 90"]
         assert _texts(substitute(doc, {"score": 90})) == []
 
     def test_lt_condition(self):
-        doc = _doc("{{ if [ score -lt 90 ]; then }}", "Below 90", "{{ fi }}")
+        doc = _doc("{% if score &lt; 90 %}", "Below 90", "{% endif %}")
         assert _texts(substitute(doc, {"score": 89})) == ["Below 90"]
         assert _texts(substitute(doc, {"score": 90})) == []
 
     def test_numeric_operator_with_non_numeric_value_is_false(self):
-        doc = _doc("{{ if [ score -ge 90 ]; then }}", "Grade: A", "{{ fi }}")
+        doc = _doc("{% if score &gt;= 90 %}", "Grade: A", "{% endif %}")
         result = substitute(doc, {"score": "not-a-number"})
         assert _texts(result) == []
 
     def test_unmatched_start_marker_left_in_place(self):
-        doc = _doc("{{ if [ enabled ]; then }}", "Section body")
+        doc = _doc("{% if enabled %}", "Section body")
         result = substitute(doc, {"enabled": True})
-        assert _texts(result) == ["{{ if [ enabled ]; then }}", "Section body"]
+        assert _texts(result) == ["{% if enabled %}", "Section body"]
 
     def test_conditional_table_row_kept_strips_row_markers(self):
         xml = (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<w:document xmlns:w="{_W}"><w:body><w:tbl>'
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ if [ enabled ]; then }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% if enabled %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"<w:tr><w:tc><w:p><w:r><w:t>Row content</w:t></w:r></w:p></w:tc></w:tr>"
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ fi }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% endif %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"</w:tbl></w:body></w:document>"
         ).encode()
         result = substitute(xml, {"enabled": True})
@@ -206,9 +206,9 @@ class TestConditionalBlocks:
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<w:document xmlns:w="{_W}"><w:body><w:tbl>'
             f"<w:tr><w:tc><w:p><w:r><w:t>Keep me</w:t></w:r></w:p></w:tc></w:tr>"
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ if [ enabled ]; then }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% if enabled %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"<w:tr><w:tc><w:p><w:r><w:t>Row content</w:t></w:r></w:p></w:tc></w:tr>"
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ fi }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% endif %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"</w:tbl></w:body></w:document>"
         ).encode()
         result = substitute(xml, {"enabled": False})
@@ -218,22 +218,22 @@ class TestConditionalBlocks:
         assert _texts(result) == ["Keep me"]
 
     def test_else_branch_used_when_condition_true(self):
-        doc = _doc("{{ if [ enabled ]; then }}", "If content {{name}}", "{{ else }}", "Else content", "{{ fi }}")
+        doc = _doc("{% if enabled %}", "If content {{name}}", "{% else %}", "Else content", "{% endif %}")
         result = substitute(doc, {"enabled": True, "name": "World"})
         assert _texts(result) == ["If content World"]
 
     def test_else_branch_used_when_condition_false(self):
-        doc = _doc("{{ if [ enabled ]; then }}", "If content", "{{ else }}", "Else content {{name}}", "{{ fi }}")
+        doc = _doc("{% if enabled %}", "If content", "{% else %}", "Else content {{name}}", "{% endif %}")
         result = substitute(doc, {"enabled": False, "name": "World"})
         assert _texts(result) == ["Else content World"]
 
     def test_else_branch_with_equality_condition(self):
         doc = _doc(
-            "{{ if [ order.items == 2 ]; then }}",
+            "{% if order.items == 2 %}",
             "Two-item content",
-            "{{ else }}",
+            "{% else %}",
             "One-item content",
-            "{{ fi }}",
+            "{% endif %}",
         )
         result = substitute(doc, {"order.items": 1})
         assert _texts(result) == ["One-item content"]
@@ -242,11 +242,11 @@ class TestConditionalBlocks:
         xml = (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<w:document xmlns:w="{_W}"><w:body><w:tbl>'
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ if [ enabled ]; then }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% if enabled %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"<w:tr><w:tc><w:p><w:r><w:t>If row</w:t></w:r></w:p></w:tc></w:tr>"
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ else }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% else %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"<w:tr><w:tc><w:p><w:r><w:t>Else row</w:t></w:r></w:p></w:tc></w:tr>"
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ fi }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% endif %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"</w:tbl></w:body></w:document>"
         ).encode()
         result = substitute(xml, {"enabled": False})
@@ -257,26 +257,26 @@ class TestConditionalBlocks:
 
     def test_elif_branch_selected_when_if_false(self):
         doc = _doc(
-            "{{ if [ order.items == 1 ]; then }}",
+            "{% if order.items == 1 %}",
             "One-item content",
-            "{{ elif [ order.items == 2 ]; then }}",
+            "{% elif order.items == 2 %}",
             "Two-item content",
-            "{{ else }}",
+            "{% else %}",
             "Other content",
-            "{{ fi }}",
+            "{% endif %}",
         )
         result = substitute(doc, {"order.items": 2})
         assert _texts(result) == ["Two-item content"]
 
     def test_elif_branch_falls_through_to_else(self):
         doc = _doc(
-            "{{ if [ order.items == 1 ]; then }}",
+            "{% if order.items == 1 %}",
             "One-item content",
-            "{{ elif [ order.items == 2 ]; then }}",
+            "{% elif order.items == 2 %}",
             "Two-item content",
-            "{{ else }}",
+            "{% else %}",
             "Other content",
-            "{{ fi }}",
+            "{% endif %}",
         )
         result = substitute(doc, {"order.items": 3})
         assert _texts(result) == ["Other content"]
@@ -284,11 +284,11 @@ class TestConditionalBlocks:
     def test_first_matching_branch_wins(self):
         """If the first branch's condition holds, later elif/else branches are ignored."""
         doc = _doc(
-            "{{ if [ enabled ]; then }}",
+            "{% if enabled %}",
             "If content",
-            "{{ elif [ enabled ]; then }}",
+            "{% elif enabled %}",
             "Elif content",
-            "{{ fi }}",
+            "{% endif %}",
         )
         result = substitute(doc, {"enabled": True})
         assert _texts(result) == ["If content"]
@@ -296,11 +296,11 @@ class TestConditionalBlocks:
     def test_no_branch_matches_and_no_else_removes_everything(self):
         doc = _doc(
             "Before",
-            "{{ if [ order.items == 1 ]; then }}",
+            "{% if order.items == 1 %}",
             "One-item content",
-            "{{ elif [ order.items == 2 ]; then }}",
+            "{% elif order.items == 2 %}",
             "Two-item content",
-            "{{ fi }}",
+            "{% endif %}",
             "After",
         )
         result = substitute(doc, {"order.items": 3})
@@ -308,15 +308,15 @@ class TestConditionalBlocks:
 
     def test_multiple_elif_branches(self):
         doc = _doc(
-            "{{ if [ order.items == 1 ]; then }}",
+            "{% if order.items == 1 %}",
             "One",
-            "{{ elif [ order.items == 2 ]; then }}",
+            "{% elif order.items == 2 %}",
             "Two",
-            "{{ elif [ order.items == 3 ]; then }}",
+            "{% elif order.items == 3 %}",
             "Three",
-            "{{ else }}",
+            "{% else %}",
             "Other",
-            "{{ fi }}",
+            "{% endif %}",
         )
         result = substitute(doc, {"order.items": 3})
         assert _texts(result) == ["Three"]
@@ -325,11 +325,11 @@ class TestConditionalBlocks:
         xml = (
             f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
             f'<w:document xmlns:w="{_W}"><w:body><w:tbl>'
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ if [ items == 1 ]; then }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% if items == 1 %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"<w:tr><w:tc><w:p><w:r><w:t>One row</w:t></w:r></w:p></w:tc></w:tr>"
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ elif [ items == 2 ]; then }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% elif items == 2 %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"<w:tr><w:tc><w:p><w:r><w:t>Two row</w:t></w:r></w:p></w:tc></w:tr>"
-            f"<w:tr><w:tc><w:p><w:r><w:t>{{{{ fi }}}}</w:t></w:r></w:p></w:tc></w:tr>"
+            f"<w:tr><w:tc><w:p><w:r><w:t>{{% endif %}}</w:t></w:r></w:p></w:tc></w:tr>"
             f"</w:tbl></w:body></w:document>"
         ).encode()
         result = substitute(xml, {"items": 2})
@@ -337,3 +337,43 @@ class TestConditionalBlocks:
         rows = list(root.iter(f"{{{_W}}}tr"))
         assert len(rows) == 1
         assert _texts(result) == ["Two row"]
+
+
+class TestConditionExpressions:
+    def test_string_literal_compares_against_python_str(self):
+        doc = _doc("{% if shipping == 'express' %}", "Fast", "{% endif %}")
+        assert _texts(substitute(doc, {"shipping": "express"})) == ["Fast"]
+        assert _texts(substitute(doc, {"shipping": "standard"})) == []
+
+    def test_python_truthiness_is_used_for_bare_keys(self):
+        doc = _doc("{% if flag %}", "On", "{% endif %}")
+        for falsy in (None, False, 0, "", [], {}):
+            assert _texts(substitute(doc, {"flag": falsy})) == []
+        for truthy in (True, 1, "0", [0], {"a": 1}):
+            assert _texts(substitute(doc, {"flag": truthy})) == ["On"]
+
+    def test_numeric_literal_matches_ints_floats_and_numeric_strings(self):
+        doc = _doc("{% if n == 2 %}", "Two", "{% endif %}")
+        for value in (2, 2.0, "2"):
+            assert _texts(substitute(doc, {"n": value})) == ["Two"]
+        assert _texts(substitute(doc, {"n": "two"})) == []
+
+    def test_boolean_operators_and_parentheses(self):
+        doc = _doc("{% if (a == 1 or a == 2) and not b %}", "Hit", "{% endif %}")
+        assert _texts(substitute(doc, {"a": 2, "b": False})) == ["Hit"]
+        assert _texts(substitute(doc, {"a": 2, "b": True})) == []
+        assert _texts(substitute(doc, {"a": 3, "b": False})) == []
+
+    def test_nested_blocks(self):
+        doc = _doc("{% if outer %}", "A", "{% if inner %}", "B", "{% endif %}", "C", "{% endif %}")
+        assert _texts(substitute(doc, {"outer": True, "inner": True})) == ["A", "B", "C"]
+        assert _texts(substitute(doc, {"outer": True, "inner": False})) == ["A", "C"]
+        assert _texts(substitute(doc, {"outer": False, "inner": True})) == []
+
+    def test_invalid_expression_is_left_in_place(self):
+        doc = _doc("{% if a == %}", "Body", "{% endif %}")
+        assert _texts(substitute(doc, {"a": 1})) == ["{% if a == %}", "Body", "{% endif %}"]
+
+    def test_old_bash_style_markers_are_plain_text(self):
+        doc = _doc("{{ if [ enabled ]; then }}", "Body", "{{ fi }}")
+        assert _texts(substitute(doc, {"enabled": True})) == ["{{ if [ enabled ]; then }}", "Body", "{{ fi }}"]

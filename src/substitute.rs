@@ -1,4 +1,4 @@
-//! `{{key}}` substitution and `{{ if }}` / `{{ elif }}` / `{{ else }}` / `{{ fi }}` conditional sections
+//! `{{key}}` substitution and `{% if %}` / `{% elif %}` / `{% else %}` / `{% endif %}` conditional sections
 //! for Word XML parts.
 
 use std::collections::HashMap;
@@ -7,15 +7,13 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::dom::{DOCUMENT, NodeId, Tree};
+use crate::expr::Expr;
 
 static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{\{(\w[\w.]*)\}\}").unwrap());
-static TEST: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\[\s*([\w.]+)(?:\s*(==|!=|-eq|-ne|-gt|-ge|-lt|-le)\s*(\S+))?\s*\]$").unwrap());
-// `[^\S\n]` is "whitespace that `.` could also have matched"; the keyword must be followed by whitespace.
-static IF_START: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{\{\s*if([^\S\n].*?);\s*then\s*\}\}$").unwrap());
-static IF_ELIF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{\{\s*elif([^\S\n].*?);\s*then\s*\}\}$").unwrap());
-static IF_ELSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{\{\s*else\s*\}\}$").unwrap());
-static IF_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{\{\s*fi\s*\}\}$").unwrap());
+static IF_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{%\s*if\b\s*(.+?)\s*%\}$").unwrap());
+static ELIF_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{%\s*elif\b\s*(.+?)\s*%\}$").unwrap());
+static ELSE_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{%\s*else\s*%\}$").unwrap());
+static ENDIF_TAG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{%\s*endif\s*%\}$").unwrap());
 
 /// A template variable.
 ///
@@ -24,11 +22,11 @@ static IF_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\{\{\s*fi\s*\}\}
 /// truthy, and whether it is numeric.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Value {
-    /// Text inserted for `{{key}}` and compared by `==` / `!=`.
+    /// Text inserted for `{{key}}` and compared with string literals.
     pub text: String,
-    /// Result of a bare `[ key ]` test.
+    /// Result of a bare `{% if key %}` test.
     pub truthy: bool,
-    /// Operand for `-eq`, `-ne`, `-gt`, `-ge`, `-lt` and `-le`; `None` makes them false.
+    /// Operand for number literals and `<`, `<=`, `>`, `>=`; `None` makes those comparisons false.
     pub number: Option<f64>,
 }
 
@@ -42,7 +40,7 @@ impl Value {
     }
 }
 
-fn parse_number(text: &str) -> Option<f64> {
+pub(crate) fn parse_number(text: &str) -> Option<f64> {
     text.trim().parse().ok()
 }
 
@@ -86,14 +84,14 @@ pub type Variables = HashMap<String, Value>;
 ///
 /// Input that is not UTF-8 or not well-formed XML is returned unchanged.
 ///
-/// `{{ if [ key ]; then }} ... {{ fi }}` paragraph pairs mark a conditional section using bash
-/// `test`-style syntax: the enclosed content (or the enclosing table rows, if the markers are each
-/// the sole content of their row) is kept, with the markers stripped, when the variable is truthy,
-/// and removed otherwise. `{{ if [ key OP value ]; then }}` instead compares the variable's text
-/// against `value` using `==` / `!=`, or numerically using `-eq` / `-ne` / `-gt` / `-ge` / `-lt` /
-/// `-le`. Several `[ ... ]` tests can be combined in one marker with `&&` or `||` (not both). Any
-/// number of `{{ elif [ ... ]; then }}` branches and an optional trailing `{{ else }}` may follow;
-/// the first branch whose condition holds is kept.
+/// `{% if cond %} ... {% endif %}` paragraph pairs mark a conditional section: the enclosed content
+/// (or the enclosing table rows, if each directive is the sole content of its row) is kept, with
+/// the directives stripped, when `cond` holds, and removed otherwise. Any number of
+/// `{% elif cond %}` branches and an optional trailing `{% else %}` may follow, the first branch
+/// whose condition holds is kept, and blocks may be nested. A condition is a Jinja-like expression
+/// over flat dotted keys: a bare key tests truthiness, `==` and `!=` compare (a number literal
+/// numerically, a quoted string as text), `<`, `<=`, `>` and `>=` compare numbers, and `and`, `or`,
+/// `not` and parentheses combine them. A directive whose expression doesn't parse is left in place.
 pub fn substitute(xml: &[u8], variables: &Variables) -> Vec<u8> {
     substitute_if_changed(xml, variables).unwrap_or_else(|| xml.to_vec())
 }
@@ -128,35 +126,68 @@ fn paragraph_text(tree: &Tree, para: NodeId) -> String {
     text.trim().to_owned()
 }
 
+/// A conditional directive that is the only content of a paragraph.
+enum Directive {
+    If(Expr),
+    Elif(Expr),
+    Else,
+    Endif,
+}
+
+fn parse_directive(text: &str) -> Option<Directive> {
+    if let Some(caps) = IF_TAG.captures(text) {
+        return Expr::parse(&caps[1]).map(Directive::If);
+    }
+    if let Some(caps) = ELIF_TAG.captures(text) {
+        return Expr::parse(&caps[1]).map(Directive::Elif);
+    }
+    if ELSE_TAG.is_match(text) {
+        return Some(Directive::Else);
+    }
+    ENDIF_TAG.is_match(text).then_some(Directive::Endif)
+}
+
 fn process_conditional_blocks(tree: &mut Tree, variables: &Variables) -> bool {
     let paragraphs = tree.descendants_w(DOCUMENT, "p");
-    let texts: Vec<String> = paragraphs.iter().map(|&p| paragraph_text(tree, p)).collect();
+    let directives: Vec<Option<Directive>> = paragraphs
+        .iter()
+        .map(|&p| parse_directive(&paragraph_text(tree, p)))
+        .collect();
     let mut changed = false;
-    let mut index = 0;
 
-    while index < paragraphs.len() {
-        let Some(start) = IF_START.captures(&texts[index]) else {
-            index += 1;
+    // Outer blocks are resolved before the nested ones inside their kept branch; directives that
+    // an outer block already removed are detached and skipped.
+    for (index, directive) in directives.iter().enumerate() {
+        let Some(Directive::If(condition)) = directive else {
             continue;
         };
+        if !tree.is_attached(paragraphs[index]) {
+            continue;
+        }
 
-        let mut branches = vec![(index, start[1].to_owned())];
+        let mut branches = vec![(index, condition)];
         let mut else_index = None;
         let mut end_index = None;
+        let mut depth = 0usize;
 
-        for (i, text) in texts.iter().enumerate().skip(index + 1) {
-            if let Some(elif) = IF_ELIF.captures(text) {
-                branches.push((i, elif[1].to_owned()));
-            } else if else_index.is_none() && IF_ELSE.is_match(text) {
-                else_index = Some(i);
-            } else if IF_END.is_match(text) {
-                end_index = Some(i);
-                break;
+        for (i, candidate) in directives.iter().enumerate().skip(index + 1) {
+            if !tree.is_attached(paragraphs[i]) {
+                continue;
+            }
+            match candidate {
+                Some(Directive::If(_)) => depth += 1,
+                Some(Directive::Endif) if depth == 0 => {
+                    end_index = Some(i);
+                    break;
+                }
+                Some(Directive::Endif) => depth -= 1,
+                Some(Directive::Elif(expr)) if depth == 0 && else_index.is_none() => branches.push((i, expr)),
+                Some(Directive::Else) if depth == 0 && else_index.is_none() => else_index = Some(i),
+                _ => {}
             }
         }
 
         let Some(end_index) = end_index else {
-            index += 1;
             continue;
         };
 
@@ -166,66 +197,14 @@ fn process_conditional_blocks(tree: &mut Tree, variables: &Variables) -> bool {
 
         let selected = branches
             .iter()
-            .position(|(_, expression)| evaluate_expression(expression, variables))
+            .position(|(_, expr)| expr.evaluate(variables))
             .or_else(|| else_index.map(|_| branches.len()));
 
         let markers: Vec<NodeId> = marker_indices.iter().map(|&i| paragraphs[i]).collect();
         changed |= apply_conditional_chain(tree, &markers, selected);
-        index = end_index + 1;
     }
 
     changed
-}
-
-/// Evaluate one or more `[ ... ]` tests joined by `&&` (all) or `||` (any).
-fn evaluate_expression(expression: &str, variables: &Variables) -> bool {
-    if expression.contains("&&") {
-        expression.split("&&").all(|part| evaluate_test(part.trim(), variables))
-    } else if expression.contains("||") {
-        expression.split("||").any(|part| evaluate_test(part.trim(), variables))
-    } else {
-        evaluate_test(expression.trim(), variables)
-    }
-}
-
-fn evaluate_test(test: &str, variables: &Variables) -> bool {
-    let Some(caps) = TEST.captures(test) else {
-        return false;
-    };
-    evaluate_condition(
-        &caps[1],
-        caps.get(2).map(|m| m.as_str()),
-        caps.get(3).map(|m| m.as_str()),
-        variables,
-    )
-}
-
-fn evaluate_condition(key: &str, op: Option<&str>, expected: Option<&str>, variables: &Variables) -> bool {
-    let actual = variables.get(key);
-
-    let (Some(op), Some(expected)) = (op, expected) else {
-        return actual.is_some_and(|v| v.truthy);
-    };
-    let expected = expected.trim_matches(['\'', '"']);
-
-    // A missing key compares as the text "None", mirroring the Python implementation.
-    match op {
-        "==" => return actual.map_or("None", |v| &v.text) == expected,
-        "!=" => return actual.map_or("None", |v| &v.text) != expected,
-        _ => {}
-    }
-
-    let (Some(actual), Some(expected)) = (actual.and_then(|v| v.number), parse_number(expected)) else {
-        return false;
-    };
-    match op {
-        "-eq" => actual == expected,
-        "-ne" => actual != expected,
-        "-gt" => actual > expected,
-        "-ge" => actual >= expected,
-        "-lt" => actual < expected,
-        _ => actual <= expected,
-    }
 }
 
 /// The element that stands for a marker: its table row if the marker is the row's only content.
@@ -549,124 +528,153 @@ mod tests {
             vars([("enabled", on.into()), ("name", "World".into())])
         }
 
+        fn has_output(paras: &[&str], variables: &Variables) -> bool {
+            !run(paras, variables).is_empty()
+        }
+
         #[test]
         fn truthy_keeps_content_and_strips_markers() {
-            let paras = ["{{ if [ enabled ]; then }}", "Section body {{name}}", "{{ fi }}"];
+            let paras = ["{% if enabled %}", "Section body {{name}}", "{% endif %}"];
             assert_eq!(run(&paras, &flag(true)), ["Section body World"]);
         }
 
         #[test]
         fn falsy_removes_whole_block() {
-            let paras = [
-                "Before",
-                "{{ if [ enabled ]; then }}",
-                "Section body",
-                "{{ fi }}",
-                "After",
-            ];
+            let paras = ["Before", "{% if enabled %}", "Section body", "{% endif %}", "After"];
             assert_eq!(run(&paras, &flag(false)), ["Before", "After"]);
         }
 
         #[test]
         fn missing_key_is_falsy() {
-            let paras = ["{{ if [ missing ]; then }}", "Section body", "{{ fi }}"];
+            let paras = ["{% if missing %}", "Section body", "{% endif %}"];
             assert!(run(&paras, &no_vars()).is_empty());
+            let negated = ["{% if not missing %}", "Section body", "{% endif %}"];
+            assert_eq!(run(&negated, &no_vars()), ["Section body"]);
         }
 
         #[test]
         fn equality_and_inequality() {
-            let paras = ["{{ if [ order.items == 2 ]; then }}", "Two-item content", "{{ fi }}"];
+            let paras = ["{% if order.items == 2 %}", "Two-item content", "{% endif %}"];
             assert_eq!(run(&paras, &vars([("order.items", 2.into())])), ["Two-item content"]);
             assert!(run(&paras, &vars([("order.items", 1.into())])).is_empty());
-            let ne = ["{{ if [ order.items != 2 ]; then }}", "Not two", "{{ fi }}"];
+            let ne = ["{% if order.items != 2 %}", "Not two", "{% endif %}"];
             assert_eq!(run(&ne, &vars([("order.items", 1.into())])), ["Not two"]);
         }
 
         #[test]
-        fn quoted_expected_value_and_missing_key_equals_none() {
-            let paras = ["{{ if [ shipping == 'express' ]; then }}", "G", "{{ fi }}"];
-            assert_eq!(run(&paras, &vars([("shipping", "express".into())])), ["G"]);
-            let none = ["{{ if [ missing == None ]; then }}", "N", "{{ fi }}"];
-            assert_eq!(run(&none, &no_vars()), ["N"]);
+        fn quoted_strings_compare_as_text() {
+            let paras = ["{% if shipping == 'express' %}", "E", "{% endif %}"];
+            assert_eq!(run(&paras, &vars([("shipping", "express".into())])), ["E"]);
+            assert!(run(&paras, &vars([("shipping", "standard".into())])).is_empty());
+            assert!(run(&paras, &no_vars()).is_empty());
         }
 
         #[test]
-        fn numeric_operators() {
+        fn curly_quotes_from_word_autocorrect_are_accepted() {
+            let paras = ["{% if shipping == \u{201c}express\u{201d} %}", "E", "{% endif %}"];
+            assert_eq!(run(&paras, &vars([("shipping", "express".into())])), ["E"]);
+        }
+
+        #[test]
+        fn ordering_operators() {
+            // Entities, because directive text is XML.
             let check = |op: &str, actual: i64, expected: bool| {
-                let paras = [
-                    format!("{{{{ if [ n {op} 90 ]; then }}}}"),
-                    "body".to_owned(),
-                    "{{ fi }}".to_owned(),
-                ];
-                let refs: Vec<&str> = paras.iter().map(String::as_str).collect();
+                let marker = format!("{{% if n {op} 90 %}}");
+                let paras = [marker.as_str(), "body", "{% endif %}"];
                 assert_eq!(
-                    !run(&refs, &vars([("n", actual.into())])).is_empty(),
+                    has_output(&paras, &vars([("n", actual.into())])),
                     expected,
                     "{op} {actual}"
                 );
             };
-            check("-eq", 90, true);
-            check("-eq", 91, false);
-            check("-ne", 91, true);
-            check("-ne", 90, false);
-            check("-gt", 91, true);
-            check("-gt", 90, false);
-            check("-ge", 90, true);
-            check("-ge", 89, false);
-            check("-lt", 89, true);
-            check("-lt", 90, false);
-            check("-le", 90, true);
-            check("-le", 91, false);
+            check("==", 90, true);
+            check("==", 91, false);
+            check("!=", 91, true);
+            check("!=", 90, false);
+            check("&gt;", 91, true);
+            check("&gt;", 90, false);
+            check("&gt;=", 90, true);
+            check("&gt;=", 89, false);
+            check("&lt;", 89, true);
+            check("&lt;", 90, false);
+            check("&lt;=", 90, true);
+            check("&lt;=", 91, false);
         }
 
         #[test]
-        fn numeric_operator_with_non_numeric_value_is_false() {
-            let paras = ["{{ if [ score -ge 90 ]; then }}", "Grade: A", "{{ fi }}"];
+        fn ordering_with_non_numeric_value_is_false() {
+            let paras = ["{% if score &gt;= 90 %}", "Grade: A", "{% endif %}"];
             assert!(run(&paras, &vars([("score", "not-a-number".into())])).is_empty());
             assert!(run(&paras, &no_vars()).is_empty());
         }
 
         #[test]
-        fn string_numbers_compare_numerically() {
-            let paras = ["{{ if [ n -ge 2 ]; then }}", "yes", "{{ fi }}"];
+        fn string_numbers_compare_numerically_against_number_literals() {
+            let paras = ["{% if n &gt;= 2 %}", "yes", "{% endif %}"];
             assert_eq!(run(&paras, &vars([("n", "3".into())])), ["yes"]);
+            let eq = ["{% if n == 3 %}", "yes", "{% endif %}"];
+            assert_eq!(run(&eq, &vars([("n", "3".into())])), ["yes"]);
         }
 
         #[test]
-        fn combined_tests() {
-            let and = [
-                "{{ if [ a -eq 2 ] &amp;&amp; [ b == express ]; then }}",
-                "both",
-                "{{ fi }}",
-            ];
+        fn combined_conditions() {
+            let and = ["{% if a == 2 and b == 'express' %}", "both", "{% endif %}"];
             let v = |a: i64, b: &str| vars([("a", a.into()), ("b", b.into())]);
             assert_eq!(run(&and, &v(2, "express")), ["both"]);
             assert!(run(&and, &v(2, "standard")).is_empty());
-            let or = ["{{ if [ a -eq 2 ] || [ b == express ]; then }}", "either", "{{ fi }}"];
+            let or = ["{% if a == 2 or b == 'express' %}", "either", "{% endif %}"];
             assert_eq!(run(&or, &v(1, "express")), ["either"]);
             assert!(run(&or, &v(1, "standard")).is_empty());
+            let mixed = [
+                "{% if (a == 1 or a == 2) and not b == 'standard' %}",
+                "mixed",
+                "{% endif %}",
+            ];
+            assert_eq!(run(&mixed, &v(2, "express")), ["mixed"]);
+            assert!(run(&mixed, &v(2, "standard")).is_empty());
         }
 
         #[test]
-        fn unparseable_test_is_false() {
-            let paras = ["{{ if [ ]; then }}", "x", "{{ fi }}"];
-            assert!(run(&paras, &no_vars()).is_empty());
+        fn expression_with_ampersand_entities_is_not_valid_syntax() {
+            let paras = ["{% if a &amp;&amp; b %}", "x", "{% endif %}"];
+            assert_eq!(
+                run(&paras, &vars([("a", true.into()), ("b", true.into())])),
+                ["{% if a && b %}", "x", "{% endif %}"]
+            );
         }
 
         #[test]
-        fn unmatched_start_marker_left_in_place() {
-            let paras = ["{{ if [ enabled ]; then }}", "Section body"];
-            assert_eq!(run(&paras, &flag(true)), ["{{ if [ enabled ]; then }}", "Section body"]);
+        fn malformed_expression_leaves_directives_in_place() {
+            let paras = ["{% if enabled == %}", "body", "{% endif %}"];
+            assert_eq!(run(&paras, &flag(true)), ["{% if enabled == %}", "body", "{% endif %}"]);
+        }
+
+        #[test]
+        fn unmatched_and_stray_directives_are_left_in_place() {
+            let unmatched = ["{% if enabled %}", "Section body"];
+            assert_eq!(run(&unmatched, &flag(true)), ["{% if enabled %}", "Section body"]);
+            let stray = ["{% else %}", "x", "{% endif %}"];
+            assert_eq!(run(&stray, &flag(true)), ["{% else %}", "x", "{% endif %}"]);
+        }
+
+        #[test]
+        fn directive_split_across_runs_is_recognised() {
+            let xml = wrap(concat!(
+                "<w:p><w:r><w:t>{% if en</w:t></w:r><w:proofErr w:type=\"spellStart\"/><w:r><w:t>abled %}</w:t></w:r></w:p>",
+                "<w:p><w:r><w:t>body</w:t></w:r></w:p>",
+                "<w:p><w:r><w:t>{% endif %}</w:t></w:r></w:p>",
+            ));
+            assert_eq!(texts(&substitute(&xml, &flag(true))), ["body"]);
         }
 
         #[test]
         fn else_branch() {
             let paras = [
-                "{{ if [ enabled ]; then }}",
+                "{% if enabled %}",
                 "If {{name}}",
-                "{{ else }}",
+                "{% else %}",
                 "Else {{name}}",
-                "{{ fi }}",
+                "{% endif %}",
             ];
             assert_eq!(run(&paras, &flag(true)), ["If World"]);
             assert_eq!(run(&paras, &flag(false)), ["Else World"]);
@@ -675,15 +683,15 @@ mod tests {
         #[test]
         fn elif_branches() {
             let paras = [
-                "{{ if [ n == 1 ]; then }}",
+                "{% if n == 1 %}",
                 "One",
-                "{{ elif [ n == 2 ]; then }}",
+                "{% elif n == 2 %}",
                 "Two",
-                "{{ elif [ n == 3 ]; then }}",
+                "{% elif n == 3 %}",
                 "Three",
-                "{{ else }}",
+                "{% else %}",
                 "Other",
-                "{{ fi }}",
+                "{% endif %}",
             ];
             let at = |n: i64| run(&paras, &vars([("n", n.into())]));
             assert_eq!(at(1), ["One"]);
@@ -696,11 +704,11 @@ mod tests {
         fn no_matching_branch_and_no_else_removes_everything() {
             let paras = [
                 "Before",
-                "{{ if [ n == 1 ]; then }}",
+                "{% if n == 1 %}",
                 "One",
-                "{{ elif [ n == 2 ]; then }}",
+                "{% elif n == 2 %}",
                 "Two",
-                "{{ fi }}",
+                "{% endif %}",
                 "After",
             ];
             assert_eq!(run(&paras, &vars([("n", 3.into())])), ["Before", "After"]);
@@ -708,14 +716,49 @@ mod tests {
 
         #[test]
         fn first_matching_branch_wins() {
-            let paras = [
-                "{{ if [ enabled ]; then }}",
-                "If",
-                "{{ elif [ enabled ]; then }}",
-                "Elif",
-                "{{ fi }}",
-            ];
+            let paras = ["{% if enabled %}", "If", "{% elif enabled %}", "Elif", "{% endif %}"];
             assert_eq!(run(&paras, &flag(true)), ["If"]);
+        }
+
+        #[test]
+        fn nested_blocks_resolve_independently() {
+            let paras = [
+                "{% if outer %}",
+                "A",
+                "{% if inner %}",
+                "B",
+                "{% else %}",
+                "C",
+                "{% endif %}",
+                "D",
+                "{% else %}",
+                "E",
+                "{% endif %}",
+            ];
+            let at = |outer: bool, inner: bool| run(&paras, &vars([("outer", outer.into()), ("inner", inner.into())]));
+            assert_eq!(at(true, true), ["A", "B", "D"]);
+            assert_eq!(at(true, false), ["A", "C", "D"]);
+            assert_eq!(at(false, true), ["E"]);
+            assert_eq!(at(false, false), ["E"]);
+        }
+
+        #[test]
+        fn nested_block_inside_an_elif_branch() {
+            let paras = [
+                "{% if n == 1 %}",
+                "One",
+                "{% elif n == 2 %}",
+                "{% if flag %}",
+                "Two on",
+                "{% endif %}",
+                "Two end",
+                "{% endif %}",
+            ];
+            let at = |n: i64, flag: bool| run(&paras, &vars([("n", n.into()), ("flag", flag.into())]));
+            assert_eq!(at(2, true), ["Two on", "Two end"]);
+            assert_eq!(at(2, false), ["Two end"]);
+            assert_eq!(at(1, true), ["One"]);
+            assert!(at(3, true).is_empty());
         }
 
         fn row(text: &str) -> String {
@@ -731,7 +774,7 @@ mod tests {
 
         #[test]
         fn table_rows_kept_or_removed() {
-            let xml = table(&["Keep me", "{{ if [ enabled ]; then }}", "Row content", "{{ fi }}"]);
+            let xml = table(&["Keep me", "{% if enabled %}", "Row content", "{% endif %}"]);
             let kept = substitute(&xml, &flag(true));
             assert_eq!(texts(&kept), ["Keep me", "Row content"]);
             assert_eq!(count(&kept, "tr"), 2);
@@ -743,13 +786,13 @@ mod tests {
         #[test]
         fn table_rows_with_else_and_elif() {
             let xml = table(&[
-                "{{ if [ n == 1 ]; then }}",
+                "{% if n == 1 %}",
                 "One row",
-                "{{ elif [ n == 2 ]; then }}",
+                "{% elif n == 2 %}",
                 "Two row",
-                "{{ else }}",
+                "{% else %}",
                 "Else row",
-                "{{ fi }}",
+                "{% endif %}",
             ]);
             for (n, expected) in [(1, "One row"), (2, "Two row"), (3, "Else row")] {
                 let out = substitute(&xml, &vars([("n", n.into())]));
@@ -761,10 +804,10 @@ mod tests {
         #[test]
         fn markers_in_different_containers_are_left_alone() {
             let xml = wrap(&format!(
-                "<w:p><w:r><w:t>{{{{ if [ enabled ]; then }}}}</w:t></w:r></w:p><w:p><w:r><w:t>body</w:t></w:r></w:p><w:tbl>{}</w:tbl>",
-                row("{{ fi }}")
+                "<w:p><w:r><w:t>{{% if enabled %}}</w:t></w:r></w:p><w:p><w:r><w:t>body</w:t></w:r></w:p><w:tbl>{}</w:tbl>",
+                row("{% endif %}")
             ));
-            let expected = ["{{ if [ enabled ]; then }}", "body", "{{ fi }}"];
+            let expected = ["{% if enabled %}", "body", "{% endif %}"];
             assert_eq!(texts(&substitute(&xml, &flag(true))), expected);
             assert_eq!(texts(&substitute(&xml, &flag(false))), expected);
         }
@@ -772,7 +815,7 @@ mod tests {
         #[test]
         fn whitespace_between_removed_siblings_goes_with_them() {
             let xml = wrap(
-                "\n<w:p><w:r><w:t>{{ if [ enabled ]; then }}</w:t></w:r></w:p>\n<w:p><w:r><w:t>body</w:t></w:r></w:p>\n<w:p><w:r><w:t>{{ fi }}</w:t></w:r></w:p>\n",
+                "\n<w:p><w:r><w:t>{% if enabled %}</w:t></w:r></w:p>\n<w:p><w:r><w:t>body</w:t></w:r></w:p>\n<w:p><w:r><w:t>{% endif %}</w:t></w:r></w:p>\n",
             );
             let out = String::from_utf8(substitute(&xml, &flag(false))).unwrap();
             assert!(out.contains("<w:body>\n</w:body>"), "{out}");
