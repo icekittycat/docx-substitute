@@ -55,7 +55,7 @@ dependencies = [
 
 [[package]]
 name = "docx_substitute"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "pyo3",
  "quick-xml",
