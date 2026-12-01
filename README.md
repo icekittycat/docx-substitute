@@ -97,9 +97,15 @@ pytest                          # Python-level tests against the built extension
 
 Releases are automated with [release-plz](https://release-plz.dev). Use conventional commit messages
 (`feat:`, `fix:`, ...) on `main`; the Release workflow keeps a release PR open that bumps `Cargo.toml`
-and the changelog. Merging it tags `vX.Y.Z`, publishes the crate to crates.io, creates the GitHub release,
-and attaches wheels for Linux (x86_64, aarch64), macOS (x86_64, arm64) and Windows, an sdist and the
-Pyodide bundle.
+and the changelog. Merging it tags `vX.Y.Z`, publishes the crate to crates.io and creates the GitHub release,
+then dispatches `publish-pypi.yml`, which builds wheels for Linux (x86_64, aarch64), macOS (x86_64, arm64)
+and Windows plus an sdist, uploads them to PyPI, and attaches them and the Pyodide bundle to the release.
 
-Repository setup: a `CARGO_REGISTRY_TOKEN` secret, and *Settings -> Actions -> General -> Allow GitHub
-Actions to create and approve pull requests*.
+No tokens are stored. One-time setup:
+
+- GitHub environments `release` and `pypi`, and *Settings -> Actions -> General -> Allow GitHub Actions to
+  create and approve pull requests*.
+- crates.io Trusted Publisher for `docx_substitute`: repository `icekittycat/docx-substitute`, workflow
+  `release.yml`, environment `release`.
+- PyPI Trusted Publisher for `docx-substitute`: repository `icekittycat/docx-substitute`, workflow
+  `publish-pypi.yml`, environment `pypi`.
