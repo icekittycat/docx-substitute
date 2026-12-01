@@ -1,6 +1,6 @@
 name: Publish Python package
 
-# Dispatched by release.yml with --ref <tag>, so every job builds exactly the released tag.
+# Dispatched by release-plz.yml with --ref <tag>, so every job builds exactly the released tag.
 on:
   workflow_dispatch:
 

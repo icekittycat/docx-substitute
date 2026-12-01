@@ -106,6 +106,6 @@ No tokens are stored. One-time setup:
 - GitHub environments `release` and `pypi`, and *Settings -> Actions -> General -> Allow GitHub Actions to
   create and approve pull requests*.
 - crates.io Trusted Publisher for `docx_substitute`: repository `icekittycat/docx-substitute`, workflow
-  `release.yml`, environment `release`.
+  `release-plz.yml`, environment `release`.
 - PyPI Trusted Publisher for `docx-substitute`: repository `icekittycat/docx-substitute`, workflow
   `publish-pypi.yml`, environment `pypi`.
