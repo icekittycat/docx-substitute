@@ -1,6 +1,6 @@
 # Agent Guidelines for docx-substitute
 
-`docx-substitute` fills `{{key}}` tokens and `{{ if }}`/`{{ elif }}`/`{{ else }}`/`{{ fi }}` conditional
+`docx-substitute` fills `{{key}}` tokens and `{% if %}`/`{% elif %}`/`{% else %}`/`{% endif %}` conditional
 sections in `.docx` templates. It is a Rust library with three front-ends over one core:
 
 - the Rust crate (`docx_substitute`, `src/`), the only place behavior is implemented;
