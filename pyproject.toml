@@ -61,6 +61,9 @@ ignore = [
 "tests/**/*.py" = [
     "S101", # assert is expected in pytest
 ]
+"tests/fixtures/build_*.py" = [
+    "E501", # long WordprocessingML string literals
+]
 
 [tool.ruff.lint.flake8-pytest-style]
 fixture-parentheses = true
