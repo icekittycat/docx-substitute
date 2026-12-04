@@ -40,3 +40,6 @@ htmlcov/
 target/
 *.so
 *.pyd
+
+# Generated example output
+tests/fixtures/output/
